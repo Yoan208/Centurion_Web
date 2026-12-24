@@ -6,10 +6,7 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const MONGODB_URI = process.env.MONGODB_URI;
 
-if (!MONGODB_URI) {
-  console.error('❌ Falta la variable de entorno MONGODB_URI');
-  process.exit(1);
-}
+if (!MONGODB_URI) { console.error('❌ Falta MONGODB_URI'); process.exit(1); }
 
 app.use(cors());
 app.use(express.static('public'));
@@ -17,51 +14,55 @@ app.use(express.static('public'));
 let db;
 
 async function connectDB() {
-  try {
-    const client = new MongoClient(MONGODB_URI);
-    await client.connect();
-    db = client.db('lentech'); // misma base de datos que usa el bot
-    console.log('✅ Centurion conectado a MongoDB (lentech)');
-  } catch (err) {
-    console.error('❌ Error conectando a MongoDB:', err);
-    process.exit(1);
-  }
+  const client = new MongoClient(MONGODB_URI);
+  await client.connect();
+  db = client.db('lentech');
+  console.log('✅ Centurion conectado a MongoDB (lentech)');
 }
 
-// Ruta de búsqueda
+// Búsqueda
 app.get('/api/search', async (req, res) => {
   try {
     const q = (req.query.q || '').trim();
     const collection = db.collection('centurion_models');
-
-    const filter = q
-      ? { name: { $regex: q, $options: 'i' } }
-      : {};
-
+    const filter = q ? { name: { $regex: q, $options: 'i' } } : {};
     const results = await collection.find(filter).limit(200).toArray();
-    console.log(`🔎 Búsqueda "${q}" → ${results.length} resultados`);
     res.json({ results });
   } catch (err) {
-    console.error('❌ Error en búsqueda:', err);
+    console.error(err);
     res.status(500).json({ error: 'Error de búsqueda' });
   }
 });
 
-// Ruta de diagnóstico: ver cuántos documentos hay y un ejemplo
-app.get('/api/debug', async (req, res) => {
+// Estado y última actualización
+app.get('/api/status', async (req, res) => {
   try {
-    const collection = db.collection('centurion_models');
-    const count = await collection.countDocuments();
-    const sample = await collection.find({}).limit(5).toArray();
-    res.json({ count, sample });
+    const meta = await db.collection('centurion_meta').findOne({ key: 'last_update' });
+    res.json({
+      online: true,
+      lastUpdate: meta?.updatedAt || null,
+      count: meta?.count || 0
+    });
   } catch (err) {
-    console.error('❌ Error en debug:', err);
-    res.status(500).json({ error: 'Error de diagnóstico' });
+    res.json({ online: false, lastUpdate: null, count: 0 });
+  }
+});
+
+// "Actualizar": vuelve a consultar los últimos datos de la base de datos
+app.get('/api/refresh', async (req, res) => {
+  try {
+    const results = await db.collection('centurion_models').find({}).limit(500).toArray();
+    const meta = await db.collection('centurion_meta').findOne({ key: 'last_update' });
+    res.json({
+      results,
+      lastUpdate: meta?.updatedAt || null,
+      count: results.length
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Error al actualizar' });
   }
 });
 
 connectDB().then(() => {
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`🟢 Centurion web en puerto ${PORT}`);
-  });
+  app.listen(PORT, '0.0.0.0', () => console.log(`🟢 Centurion web en puerto ${PORT}`));
 });
